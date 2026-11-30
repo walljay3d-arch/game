@@ -1,20 +1,13 @@
 #!/usr/bin/env python3
-"""Michito Berry Blender v5 - remote Jessica selector, DM-operated show, TV and phones."""
+"""Michito Berry Blender v6 - remote Jessica selector, DM-operated show, TV and phones."""
 import asyncio, io, json, math, os, secrets, socket, time
 from collections import Counter
 from pathlib import Path
 from aiohttp import web, WSMsgType
 import qrcode
+from recipes import BATCH_SIZE, GUIDE, ORDERS, PANTRY, blend, resort_berries
 
 ROOT=Path(__file__).parent
-BERRIES={
- 'cheri':{'name':'Cheri','flavor':'Spicy','color':'Red','smoothness':25},
- 'chesto':{'name':'Chesto','flavor':'Dry','color':'Blue','smoothness':25},
- 'pecha':{'name':'Pecha','flavor':'Sweet','color':'Pink','smoothness':25},
- 'rawst':{'name':'Rawst','flavor':'Bitter','color':'Green','smoothness':25},
- 'aspear':{'name':'Aspear','flavor':'Sour','color':'Yellow','smoothness':25},
- 'oran':{'name':'Oran','flavor':'Spicy / Dry / Sweet / Bitter / Sour','color':'Purple','smoothness':20},
- 'sitrus':{'name':'Sitrus','flavor':'Spicy / Dry / Sweet / Bitter / Sour','color':'Purple','smoothness':20}}
 # In RSE, preference is from Nature, never species. These Natures are *sample campaign assignments*.
 POKEMON={
  'miraidon':{'name':'Miraidon','nickname':'Vega','ids':[1008],'nature':'Modest','likes':'Dry','dislikes':'Spicy'},
@@ -24,7 +17,6 @@ POKEMON={
  'raika':{'name':'Raika','nickname':'Kira','ids':[],'image':'https://i.imgur.com/hxRIh7T.png','nature':'Impish','likes':'Sour','dislikes':'Dry'} }
 
 COLORS=['#f7a7d7','#75d8ff','#ffd36b','#a1f2b7','#bd9df9','#ffad7d','#f5e7ab']
-FLAVOR_BERRY={'Spicy':'cheri','Dry':'chesto','Sweet':'pecha','Bitter':'rawst','Sour':'aspear'}
 ROOMS={}; TOTAL_REVOLUTIONS=12; PRACTICE_REVOLUTIONS=3
 
 def lan_ip():
@@ -41,16 +33,30 @@ class Room:
   self.events=[];self.task=None;self.angle=0.;self.revolution=0;self.speed=0.;self.hits={};self.practice=False;self.used_pokemon=set()
  def target(self):return POKEMON.get(self.pokemon_id)
  def player_list(self):return list(self.players.values())
+ def bowl(self):
+  supplied = resort_berries(ORDERS[self.pokemon_id][1], len(self.players))
+  bowl = supplied + Counter(p['berry'] for p in self.players.values() if p['berry'])
+  return supplied, bowl
  def data(self,role):
   # HIDE selected Pokémon and favorite flavor from players/stage until AFTER the block reveal.
   private=role in ('owner','jessica') or self.status=='pokemon_result'
   obj={'type':'state','room':self.code,'status':self.status,'showRound':self.show_round,
    'players':self.player_list(),'events':self.events[-14:], 'result':self.result,
-   'selected':self.pokemon_id is not None,'hint':('Make a Pokéblock with a '+self.target()['likes'].lower()+' flavor!' if self.target() and self.status in ('choosing','practice','blending','block_result') else None),'wantedFlavor':self.target()['likes'] if self.target() and self.status in ('choosing','practice','blending','block_result') else None,'berryGuide':[{'id':k,'name':v['name'],'flavor':v['flavor']} for k,v in BERRIES.items()],'pokemon':self.target() if private else None,
+   'selected':self.pokemon_id is not None,'hint':ORDERS[self.pokemon_id][0] if self.pokemon_id else None,
+   'berryGuide':GUIDE,'pokemon':self.target() if private else None,
    'pokemonId':self.pokemon_id if private else None,
    'revolution':self.revolution,'totalRevolutions':PRACTICE_REVOLUTIONS if self.practice else TOTAL_REVOLUTIONS,
    'angle':self.angle,'speed':self.speed,'practice':self.practice,'readyCount':sum(p['ready'] for p in self.players.values())}
+  if self.pokemon_id:
+   supplied, bowl = self.bowl()
+   obj['bowl'] = dict(bowl)
+   obj['supplied'] = dict(supplied)
+   obj['batchSize'] = BATCH_SIZE
+   if private:
+    obj['answer'] = ORDERS[self.pokemon_id][1]
   if role in ('owner','jessica'):obj['pokemonList']=[dict(id=k,used=k in self.used_pokemon,**v) for k,v in POKEMON.items()]
+  if self.result and self.status=='block_result' and not private:
+   obj['result'] = {k:v for k,v in self.result.items() if k not in ('recipeSuccess','exactRecipe')}
   if role=='owner':obj['jessicaKey']=self.jessica_key
   return obj
  async def publish(self):
@@ -79,7 +85,7 @@ class Room:
   if self.task and not self.task.done():self.task.cancel()
   self.practice=practice;self.status='practice' if practice else 'blending';self.events=[]
   self.revolution=0;self.speed=0.25;self.angle=math.pi/max(1,len(self.players)) # between two markers!
-  self.hits={};self.result=None
+  self.hits={};self.result=None;self.peak_rpm=0
   if not practice:
    for p in self.players.values():p.update(score=0,hits=[])
   await self.publish();self.task=asyncio.create_task(self.spin());
@@ -94,6 +100,7 @@ class Room:
     # Smooth baseline acceleration plus hit-based bonus.
     base=0.32+0.018*self.revolution
     self.speed=min(1.55,max(self.speed,base))
+    self.peak_rpm=max(self.peak_rpm, self.speed*60)
     total_angle+=self.speed*2*math.pi*dt
     self.angle=total_angle%(2*math.pi)
     new_rev=int((total_angle-math.pi/max(1,len(self.players)))/(2*math.pi))
@@ -117,29 +124,16 @@ class Room:
    await self.publish()
   except asyncio.CancelledError:pass
  def finish(self):
-  counts=Counter(p['berry'] for p in self.players.values() if p['berry'])
-  # Seven-player party rule: participants may repeat the target-flavor Berry; unlike
-  # authentic Gen III 2-4 participant blending, duplicates do NOT force a black block.
-  # This keeps flavor clues solvable with seven people and five basic berries.
-  favorite=self.target()['likes'];favorite_berry=FLAVOR_BERRY[favorite]
-  favorite_count=counts.get(favorite_berry,0)
-  n=sum(counts.values());minimum=max(1,math.ceil(n/2))
-  success=bool(n) and favorite_count>=minimum
-  # Let the majority of flavor choices decide the colored Pokeblock.
-  dominant=max(counts.values(),default=0)
-  leaders=[k for k,v in counts.items() if v==dominant]
-  primary=leaders[0] if len(leaders)==1 else None
-  color=BERRIES[primary]['color'] if primary else 'Purple'
-  flavor=BERRIES[primary]['flavor'] if primary else 'Mixed'
+  _, counts = self.bowl()
+  block = blend(counts, self.peak_rpm)
+  matches = counts == ORDERS[self.pokemon_id][1]
+  likes = block['flavor'] == self.target()['likes']
   total=sum(p['score'] for p in self.players.values());maxscore=len(self.players)*TOTAL_REVOLUTIONS*2
   ratio=total/maxscore if maxscore else 0
-  level=max(1,round(10+ratio*40));feel=max(1,25-max(2,len(self.players)))
   quality='EXCELLENT' if ratio>=.8 else 'GREAT' if ratio>=.6 else 'GOOD' if ratio>=.3 else 'ROUGH'
-  self.result={'color':color,'level':level,'feel':feel,'quality':quality,'berries':dict(counts),
-   'flavor':flavor,'recipeSuccess':success,'score':total,'maxScore':maxscore,
-   'targetCount':favorite_count,'targetMinimum':minimum,
-   'ranking':sorted([{'name':p['name'],'score':p['score'],'color':p['color']} for p in self.players.values()],key=lambda p:-p['score']),
-   'note':'Classic Berry flavor identities; seven-player majority recipe, Level, Feel and scoring are campaign adaptations.'}
+  self.result={**block,'quality':quality,'berries':dict(counts),'exactRecipe':matches,
+   'recipeSuccess':likes,'score':total,'maxScore':maxscore,
+   'ranking':sorted([{'name':p['name'],'score':p['score'],'color':p['color']} for p in self.players.values()],key=lambda p:-p['score'])}
  async def press(self,pid):
   if self.status not in ('practice','blending') or pid not in self.players or self.revolution>=(PRACTICE_REVOLUTIONS if self.practice else TOTAL_REVOLUTIONS):return
   current=self.revolution;key=(current,pid)
@@ -190,12 +184,14 @@ async def ws_handler(request):
  else:
   token=request.query.get('token','')
   if token in room.players:pid=token
-  elif len(room.players)>=7 or room.status in ('practice','blending'):
+  elif len(room.players)>=7 or room.status in ('practice','blending','block_result'):
    await ws.send_json({'type':'error','message':'Room full or round in progress.'});await ws.close();return ws
   else:
    pid=secrets.token_urlsafe(12)
    used={p['color'] for p in room.players.values()}
    color=next(c for c in COLORS if c not in used)
+   if room.status=='choosing':
+    for player in room.players.values():player['ready']=False
    room.players[pid]={'id':pid,'name':f'Trainer {len(room.players)+1}','berry':None,'ready':False,'score':0,'hits':[],'color':color}
   room.clients[pid]=ws
  await ws.send_json({'type':'hello','role':role,'room':code,'id':pid,'ownerKey':room.owner_key if role=='owner' else None})
@@ -216,6 +212,8 @@ async def ws_handler(request):
      rid=d.get('id')
      if rid in room.players:
       room.players.pop(rid);w=room.clients.pop(rid,None)
+      if room.status=='choosing':
+       for player in room.players.values():player['ready']=False
       if w:await w.close()
       await room.publish()
    elif role=='jessica':
@@ -226,10 +224,10 @@ async def ws_handler(request):
      name=str(d.get('name','')).strip()[:22]
      if name:p['name']=name
      await room.publish()
-    elif action=='berry' and room.status=='choosing' and d.get('berry') in BERRIES:
+    elif action=='berry' and room.status=='choosing' and d.get('berry') in PANTRY:
      if not p['ready']:
       p['berry']=d['berry'];await room.publish()
-    elif action=='ready' and room.status=='choosing' and p['berry'] in BERRIES:
+    elif action=='ready' and room.status=='choosing' and p['berry'] in PANTRY:
      p['ready']=True;await room.publish()
     elif action=='unready' and room.status=='choosing':
      p['ready']=False;await room.publish()
@@ -248,6 +246,6 @@ def main():
  app=web.Application();app['port']=args.port
  for path in ('/','/control','/jessica','/stage','/play'):app.router.add_get(path,index)
  app.router.add_get('/qr/{code}',qr);app.router.add_get('/ws',ws_handler);app.router.add_static('/static',ROOT/'static')
- print(f'\nMICHITO BERRY BLENDER v5\nDM: http://localhost:{args.port}/control\nTV: use the stage link generated inside DM controls\nRemote Jessica requires public HTTPS hosting.\n')
+ print(f'\nMICHITO BERRY BLENDER v6\nDM: http://localhost:{args.port}/control\nTV: use the stage link generated inside DM controls\nRemote Jessica requires public HTTPS hosting.\n')
  web.run_app(app,host='0.0.0.0',port=args.port,print=None)
 if __name__=='__main__':main()

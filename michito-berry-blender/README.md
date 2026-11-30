@@ -1,4 +1,4 @@
-# Michito Berry Blender — Version 5 (gameplay and teaching update)
+# Michito Berry Blender — Version 6 (Jessica’s recipe puzzles)
 
 ## Windows quick start
 
@@ -12,8 +12,8 @@
 
 - **DM /control:** click BEGIN ROUND. The TV shows the round number and waits for Dee.
 - **Jessica /jessica:** Dee selects exactly one Pokémon from her card grid. She never starts the blender. Already-selected Pokémon become disabled/gray for subsequent rounds.
-- **TV /stage:** shows a flavor hint, *not* Pokémon identity or nickname.
-- **Phones /play:** each trainer sees a five-flavor recipe guide, selects one Berry, then explicitly clicks **READY UP**. Players can unlock their selection to change their Berry. The DM's BEGIN BLENDING activates when all present players are ready.
+- **TV /stage:** shows Jessica’s spoken recipe card and the live shared bowl. Only Jessica and the DM see the answer during selection.
+- **Phones /play:** each trainer can choose from twelve Berries with flavor labels and contributes one Berry, then explicitly clicks **READY UP**. Players can unlock their selection to change their Berry. The DM's BEGIN BLENDING activates when all present players are ready.
 - **DM /control:** optionally start a no-score practice, then click BEGIN BLENDING.
 - **TV:** shows the continuous spinner, color-coded markers, speed-up from accurate taps, scores, and synthesized PERFECT / GOOD / MISS sounds. An unpressed timing window counts as MISS.
 - **TV:** displays the resulting Pokéblock color, Level, Feel and timing score, *without revealing the Pokémon*.
@@ -36,6 +36,8 @@ Running on a Utah PC using `localhost` alone does **not** let Dee join from Ohio
 
 ## Canon caveat
 
-Berry names and their five main flavors are based on Generation III games. **The original Gen III Berry Blender supports 2–4 participants; this seven-player recipe/Level/Feel/quality model is a campaign adaptation, not the exact original game's formula.** The modified party rule requires at least half the trainers to select the target-flavor basic Berry. Repeated Berries are allowed in this version, unlike the original duplicate-Berry Black Pokéblock rule, so the recipe remains achievable for seven trainers.
+Berry names and their five main flavors are based on Generation III games. **The original Gen III Berry Blender supports 2–4 participants; this seven-player recipe/Level/Feel/quality model is a campaign adaptation, not the exact original game's formula.** Each clue has one exact seven-Berry ingredient list. Repeats are intentional. Smaller parties see which Berries the resort supplies for vacant seats. When someone joins or is removed during selection, check the bowl and ready up again.
+
+The kitchen adds the five flavor totals, subtracts the next flavor in the Hoenn cycle, applies the negative-flavor penalty, and scales strengths using peak blender RPM. A unique strongest flavor determines a guest’s taste match. Ties display Mixed. Timing also earns a separate blending grade. On reveal, an exact recipe, a different recipe with the right flavor, and a flavor miss get distinct reactions. The TV shows the submitted batch beside Jessica’s answer.
 
 Pokémon artwork and cries use external image and audio URLs (the custom Raika image is from the connected database); the device viewing the stage needs internet access to load these files.
