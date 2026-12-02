@@ -1,4 +1,4 @@
-"""Jessica's seven-Berry recipe cards and Hoenn-style flavor calculation."""
+"""Jessica's attendance-sized recipe cards and Hoenn-style flavor calculation."""
 from collections import Counter
 
 FLAVORS = ("Spicy", "Dry", "Sweet", "Bitter", "Sour")
@@ -53,20 +53,37 @@ ORDERS = {
         {"aspear": 4, "grepa": 2, "qualot": 1},
     ),
 }
-BATCH_SIZE = 7
+MAX_TRAINERS = 7
+
+# Each smaller card keeps the guest's signature Berry and a compatible garnish.
+# At five and six seats, leave two ingredient counts for the table to deduce.
+SMALL_CARDS = {
+    "miraidon": ("dry", "chesto", "sitrus", "kelpsy"),
+    "plusleminun": ("sweet", "pecha", "oran", "qualot"),
+    "boltund": ("spicy", "cheri", "oran", "pomeg"),
+    "luxray": ("bitter", "rawst", "sitrus", "hondew"),
+    "raika": ("sour", "aspear", "oran", "grepa"),
+}
 
 
-def resort_berries(answer, seats):
-    """Fill vacant seats from the recipe, leaving one choice per actual trainer."""
-    supplied = Counter()
-    if not seats:
-        return supplied
-    remaining = answer.copy()
-    for _ in range(BATCH_SIZE - seats):
-        berry = max(remaining, key=remaining.get)
-        supplied[berry] += 1
-        remaining[berry] -= 1
-    return supplied
+def recipe_for(guest, seats):
+    if seats == MAX_TRAINERS:
+        return ORDERS[guest]
+    if not 1 <= seats < MAX_TRAINERS:
+        raise ValueError("A recipe needs one to seven trainers.")
+    flavor, main, neutral, accent = SMALL_CARDS[guest]
+    intro = f"This guest likes a {flavor} Pokéblock. "
+    if seats == 1:
+        return intro + "Choose the Berry in the guide with only that flavor.", {main: 1}
+    if seats <= 4:
+        clue = (f"Set one {neutral.title()} aside. Fill the other "
+                f"{'spot' if seats == 2 else 'spots'} with the Berry that tastes only {flavor}.")
+        return intro + clue, {main: seats - 1, neutral: 1}
+    relation = "equal piles" if seats == 5 else f"two piles, with one more {main.title()} than {neutral.title()}"
+    clue = (f"For this batch of {seats}, set aside one {accent.title()}. "
+            f"Divide the remaining spots between {main.title()} and {neutral.title()} "
+            f"in {relation}.")
+    return intro + clue, {main: seats // 2, neutral: (seats - 1) // 2, accent: 1}
 
 
 def blend(counts, peak_rpm):

@@ -1,4 +1,4 @@
-# Michito Berry Blender — Version 6 (Jessica’s recipe puzzles)
+# Michito Berry Blender — Version 7 (Jessica’s recipe puzzles)
 
 ## Windows quick start
 
@@ -36,7 +36,7 @@ Running on a Utah PC using `localhost` alone does **not** let Dee join from Ohio
 
 ## Canon caveat
 
-Berry names and their five main flavors are based on Generation III games. **The original Gen III Berry Blender supports 2–4 participants; this seven-player recipe/Level/Feel/quality model is a campaign adaptation, not the exact original game's formula.** Each clue has one exact seven-Berry ingredient list. Repeats are intentional. Smaller parties see which Berries the resort supplies for vacant seats. When someone joins or is removed during selection, check the bowl and ready up again.
+Berry names and their five main flavors are based on Generation III games. **The original Gen III Berry Blender supports 2–4 participants; this seven-player recipe/Level/Feel/quality model is a campaign adaptation, not the exact original game's formula.** Each attendee contributes exactly one Berry. Clues and answers resize for 1–7 trainers, with the original seven-person cards at full attendance. Only trainer phones count. If someone leaves, remove their seat in DM Control before blending. Joining or removing a seat during selection clears picks and ready flags for the updated recipe. Reconnecting the same phone keeps its seat.
 
 The kitchen adds the five flavor totals, subtracts the next flavor in the Hoenn cycle, applies the negative-flavor penalty, and scales strengths using peak blender RPM. A unique strongest flavor determines a guest’s taste match. Ties display Mixed. Timing also earns a separate blending grade. On reveal, an exact recipe, a different recipe with the right flavor, and a flavor miss get distinct reactions. The TV shows the submitted batch beside Jessica’s answer.
 

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Michito Berry Blender v6 - remote Jessica selector, DM-operated show, TV and phones."""
+"""Michito Berry Blender v7 - remote Jessica selector, DM-operated show, TV and phones."""
 import asyncio, io, json, math, os, secrets, socket, time
 from collections import Counter
 from pathlib import Path
 from aiohttp import web, WSMsgType
 import qrcode
-from recipes import BATCH_SIZE, GUIDE, ORDERS, PANTRY, blend, resort_berries
+from recipes import MAX_TRAINERS, GUIDE, PANTRY, blend, recipe_for
 
 ROOT=Path(__file__).parent
 # In RSE, preference is from Nature, never species. These Natures are *sample campaign assignments*.
@@ -28,32 +28,32 @@ def lan_ip():
 class Room:
  def __init__(self,code):
   self.code=code;self.owner_key=secrets.token_urlsafe(18);self.jessica_key=secrets.token_urlsafe(18)
-  self.owners=set();self.jessicas=set();self.stages=set();self.clients={};self.players={}
-  self.status='lobby';self.show_round=0;self.pokemon_id=None;self.result=None
+  self.removed=set();self.owners=set();self.jessicas=set();self.stages=set();self.clients={};self.players={}
+  self.status='lobby';self.show_round=0;self.pokemon_id=None;self.recipe=None;self.result=None
   self.events=[];self.task=None;self.angle=0.;self.revolution=0;self.speed=0.;self.hits={};self.practice=False;self.used_pokemon=set()
  def target(self):return POKEMON.get(self.pokemon_id)
  def player_list(self):return list(self.players.values())
+ def resize_recipe(self):
+  self.recipe = recipe_for(self.pokemon_id, len(self.players)) if self.players and self.pokemon_id else None
+  for player in self.players.values():
+   player.update(berry=None, ready=False)
  def bowl(self):
-  supplied = resort_berries(ORDERS[self.pokemon_id][1], len(self.players))
-  bowl = supplied + Counter(p['berry'] for p in self.players.values() if p['berry'])
-  return supplied, bowl
+  return Counter(p['berry'] for p in self.players.values() if p['berry'])
  def data(self,role):
   # HIDE selected Pokémon and favorite flavor from players/stage until AFTER the block reveal.
   private=role in ('owner','jessica') or self.status=='pokemon_result'
   obj={'type':'state','room':self.code,'status':self.status,'showRound':self.show_round,
    'players':self.player_list(),'events':self.events[-14:], 'result':self.result,
-   'selected':self.pokemon_id is not None,'hint':ORDERS[self.pokemon_id][0] if self.pokemon_id else None,
+   'selected':self.pokemon_id is not None,'hint':self.recipe[0] if self.recipe else None,
    'berryGuide':GUIDE,'pokemon':self.target() if private else None,
    'pokemonId':self.pokemon_id if private else None,
    'revolution':self.revolution,'totalRevolutions':PRACTICE_REVOLUTIONS if self.practice else TOTAL_REVOLUTIONS,
    'angle':self.angle,'speed':self.speed,'practice':self.practice,'readyCount':sum(p['ready'] for p in self.players.values())}
-  if self.pokemon_id:
-   supplied, bowl = self.bowl()
-   obj['bowl'] = dict(bowl)
-   obj['supplied'] = dict(supplied)
-   obj['batchSize'] = BATCH_SIZE
+  if self.recipe:
+   obj['bowl'] = dict(self.result['berries'] if self.result else self.bowl())
+   obj['batchSize'] = sum(self.recipe[1].values())
    if private:
-    obj['answer'] = ORDERS[self.pokemon_id][1]
+    obj['answer'] = self.recipe[1]
   if role in ('owner','jessica'):obj['pokemonList']=[dict(id=k,used=k in self.used_pokemon,**v) for k,v in POKEMON.items()]
   if self.result and self.status=='block_result' and not private:
    obj['result'] = {k:v for k,v in self.result.items() if k not in ('recipeSuccess','exactRecipe')}
@@ -69,13 +69,13 @@ class Room:
   await asyncio.gather(*(w.send_str(msg) for w in sockets if not w.closed),return_exceptions=True)
  async def new_round(self):
   if self.status not in ('lobby','pokemon_result'):return
-  self.show_round+=1;self.status='waiting_jessica';self.pokemon_id=None;self.result=None;self.events=[]
+  self.show_round+=1;self.status='waiting_jessica';self.pokemon_id=None;self.recipe=None;self.result=None;self.events=[]
   self.revolution=0;self.speed=0;self.angle=0;self.practice=False
   for p in self.players.values():p.update(berry=None,ready=False,score=0,hits=[])
   await self.publish()
  async def select(self,key):
   if self.status!='waiting_jessica' or key not in POKEMON or key in self.used_pokemon:return
-  self.pokemon_id=key;self.used_pokemon.add(key);self.status='choosing';await self.publish()
+  self.pokemon_id=key;self.used_pokemon.add(key);self.status='choosing';self.resize_recipe();await self.publish()
  async def practice_game(self):
   if self.status!='choosing' or not self.players:return
   await self.start(True)
@@ -124,9 +124,9 @@ class Room:
    await self.publish()
   except asyncio.CancelledError:pass
  def finish(self):
-  _, counts = self.bowl()
+  counts = self.bowl()
   block = blend(counts, self.peak_rpm)
-  matches = counts == ORDERS[self.pokemon_id][1]
+  matches = counts == self.recipe[1]
   likes = block['flavor'] == self.target()['likes']
   total=sum(p['score'] for p in self.players.values());maxscore=len(self.players)*TOTAL_REVOLUTIONS*2
   ratio=total/maxscore if maxscore else 0
@@ -154,7 +154,7 @@ class Room:
   if self.status=='block_result':self.status='pokemon_result';await self.publish()
  async def reset(self):
   if self.task and not self.task.done():self.task.cancel()
-  self.status='lobby';self.show_round=0;self.pokemon_id=None;self.result=None;self.events=[]
+  self.status='lobby';self.show_round=0;self.pokemon_id=None;self.recipe=None;self.result=None;self.events=[]
   self.revolution=0;self.speed=0;self.practice=False;self.used_pokemon=set()
   for p in self.players.values():p.update(berry=None,ready=False,score=0,hits=[])
   await self.publish()
@@ -183,16 +183,17 @@ async def ws_handler(request):
  elif role=='stage':room.stages.add(ws)
  else:
   token=request.query.get('token','')
+  if token and token in room.removed:
+   await ws.send_json({'type':'removed'});await ws.close();return ws
   if token in room.players:pid=token
-  elif len(room.players)>=7 or room.status in ('practice','blending','block_result'):
+  elif len(room.players)>=MAX_TRAINERS or room.status in ('practice','blending','block_result'):
    await ws.send_json({'type':'error','message':'Room full or round in progress.'});await ws.close();return ws
   else:
    pid=secrets.token_urlsafe(12)
    used={p['color'] for p in room.players.values()}
    color=next(c for c in COLORS if c not in used)
-   if room.status=='choosing':
-    for player in room.players.values():player['ready']=False
    room.players[pid]={'id':pid,'name':f'Trainer {len(room.players)+1}','berry':None,'ready':False,'score':0,'hits':[],'color':color}
+   if room.status=='choosing':room.resize_recipe()
   room.clients[pid]=ws
  await ws.send_json({'type':'hello','role':role,'room':code,'id':pid,'ownerKey':room.owner_key if role=='owner' else None})
  await room.publish()
@@ -212,9 +213,10 @@ async def ws_handler(request):
      rid=d.get('id')
      if rid in room.players:
       room.players.pop(rid);w=room.clients.pop(rid,None)
-      if room.status=='choosing':
-       for player in room.players.values():player['ready']=False
-      if w:await w.close()
+      room.removed.add(rid)
+      if room.status=='choosing':room.resize_recipe()
+      if w and not w.closed:
+       await w.send_json({'type':'removed'});await w.close()
       await room.publish()
    elif role=='jessica':
     if action=='pokemon':await room.select(d.get('id'))
@@ -246,6 +248,6 @@ def main():
  app=web.Application();app['port']=args.port
  for path in ('/','/control','/jessica','/stage','/play'):app.router.add_get(path,index)
  app.router.add_get('/qr/{code}',qr);app.router.add_get('/ws',ws_handler);app.router.add_static('/static',ROOT/'static')
- print(f'\nMICHITO BERRY BLENDER v6\nDM: http://localhost:{args.port}/control\nTV: use the stage link generated inside DM controls\nRemote Jessica requires public HTTPS hosting.\n')
+ print(f'\nMICHITO BERRY BLENDER v7\nDM: http://localhost:{args.port}/control\nTV: use the stage link generated inside DM controls\nRemote Jessica requires public HTTPS hosting.\n')
  web.run_app(app,host='0.0.0.0',port=args.port,print=None)
 if __name__=='__main__':main()
